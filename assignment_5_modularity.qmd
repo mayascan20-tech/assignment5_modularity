@@ -1,0 +1,286 @@
+---
+title: "week5_modularity"
+format: html
+editor: visual
+---
+
+## Lecture Notes
+
+For each module and the overall program design:
+
+1.  Clearly define your goal in words/figures as precisely as possible — what do you want your program to do
+
+    -   input/output of the entire program
+
+    -   modules
+
+        -   inputs/parameters
+
+        -   outputs
+
+    -   flow between modules
+
+2.  Implement AND document as you go
+
+3.  Test
+
+4.  Refine
+
+5.  Test again
+
+6.  Create user documentation and distribute
+
+```{r}
+library(ggplot2)
+```
+
+API Requests
+
+You send a **request** to a URL — a web address with your question baked in
+
+Request format: Every API Request Has 4 Parts
+
+-   protocol (communication method usually HTTPS)
+
+-   base URL (where the API lives)
+
+-   endpoint (specific data you want)
+
+-   query parameters (details of your request, like location, date range, variables)
+
+*BUT* you don’t build that yourself — you use R functions to construct the request
+
+The server reads your request and sends back data — usually in a format called **JSON (JavaScript Object Notation)** is how most APIs return data
+
+## API Keys
+
+Many APIs require an **API key** — a unique identifier that:
+
+-   Tells the server who you are
+
+-   Lets providers track and limit usage
+
+-   Is usually **free** for research/student use
+
+    **Never share your API key or put it directly in your code!**
+
+    Store it as an environment variable instead:
+
+    ```         
+    # in your .Renviron file (run usethis::edit_r_environ() to open it):
+    # OPENAQ_KEY=your_key_here
+
+    # then in your R script, retrieve it safely:
+    my_key <- Sys.getenv("OPENAQ_KEY")
+    ```
+
+    Some APIs (including our examples) are **open** and need no key at all
+
+    ```{r}
+    library(httr2)
+    library(jsonlite)
+    library(tidyverse)
+    ```
+
+## Standard API Workflow
+
+-   **Find the API** — read the documentation to understand endpoints and parameters
+
+-   **Build a request** — use *request* and *req_url_query*, functions to construct your query
+
+-   **Send it** — *req_perform()* to get the response
+
+-   **Parse the response** — usually *resp_body_json()* to turn JSON into an R, doesn’t always work *resp_content_type()* can help
+
+## Example 1: Air Quality
+
+**Open-Meteo Air Quality API** – free, no key needed, provides free weather and air quality data
+
+You could just use the website and download CSV file and upload into R…but API makes it easier
+
+-   API endpoint: `https://air-quality-api.open-meteo.com/v1/air-quality`
+
+-   API host site will provide information on structure of available data including variables names and formats, and how to specify parameters in the request URL
+
+-   API documentation: [open-meteo.com/en/docs/air-quality-api](https://open-meteo.com/en/docs/air-quality-api)
+
+```{r}
+# Get PM 2.5 Data for SB
+# Step 1. Build the request URL 
+req <- request("https://air-quality-api.open-meteo.com/v1/air-quality") %>% 
+  req_url_query(
+    latitude = 34.42, 
+    longitude = -119.70, 
+    hourly = "pm2_5", 
+    past_days = 3
+  )
+resp <- req %>% req_perform()
+resp
+
+attributes(resp)
+str(resp)
+
+```
+
+```{r}
+# Convert to an R List -- Simplify Vector to format NA's usually what you want
+aq_raw <- resp %>% 
+  resp_body_json(simplifyVector = TRUE)
+
+# What did we get back? 
+names(aq_raw)
+names(aq_raw$hourly)
+```
+
+```{r}
+# Step 2. Whats inside a key? 
+str(aq_raw$hourly) # provides a compact overview of the strucuture
+length(aq_raw$hourly$pm2_5) # how many values
+```
+
+```{r}
+#Extract what is needed for the data frame
+aq_df <- data.frame(
+  #turn time into POSIX data format
+  time = as.POSIXct(unlist(aq_raw$hourly$time), format = "%Y-%m-%dT%H:%M"),
+  pm2_5 = unlist(aq_raw$hourly$pm2_5)
+)
+
+head(aq_df)
+```
+
+```{r}
+# Visualizing PM2.5
+ggplot(aq_df, aes(x=time, y=pm2_5)) + 
+  geom_line(colour = "coral") + 
+  geom_hline(yintercept = 12, linetype = "dashed", colour = "steelblue") + 
+  annotate("text", x = min(aq_df$time), y = 13.5, label = "EPA annual standard (12 µg/m³)", hjust = 0, size = 3, colour = "black") + 
+  labs(title = "PM2.5 Air Quality - Santa Barbara", 
+       x = "Time", 
+       y = "PM2.5 (µg/m³)"
+  ) + 
+  theme_minimal()
+
+                                                                                                                                           
+                                                                                                  
+```
+
+Adding Ozone and estimates for the next 6 days
+
+```{r}
+oz_req <- request("https://air-quality-api.open-meteo.com/v1/air-quality")  %>%
+  req_url_query(
+    latitude  = 34.42,
+    longitude = -119.70,
+    hourly    = "pm2_5,ozone",  # we can ask for multiple variables at once, you can't have spaces!!
+    past_days = 3,  # last 3 days of data
+    forecast_days = 6 # add forecase days
+  )
+
+# Send the request and parse the response
+oz_resp <- oz_req %>% req_perform()
+
+attributes(oz_resp)
+
+aq2_raw <- oz_resp %>%  
+    resp_body_json(simplifyVector = TRUE)
+names(aq2_raw)
+names(aq2_raw$hourly)
+#how many values
+length(aq2_raw$hourly$ozone)
+# compare with the previous call 
+length(aq2_raw$hourly$pm2_5)
+length(aq_raw$hourly$pm2_5)
+
+aq2_df <- data.frame(
+  #turn time into POSIX data format
+  time = as.POSIXct(unlist(aq2_raw$hourly$time), format = "%Y-%m-%dT%H:%M"),
+  pm2_5 = unlist(aq2_raw$hourly$pm2_5), 
+  ozone = unlist(aq2_raw$hourly$ozone)
+)
+
+aq2_df
+
+head(aq2_df)
+
+```
+
+```{r}
+comparison_1 <- ggplot(aq2_df, aes(x = ozone, y=pm2_5)) +
+  geom_point(colour = "forestgreen") + 
+  labs(
+    title = "Ozone v. PM2.5 Air Quality - Santa Barbara", 
+    x = "Ozone (µg/m³)", 
+    y = "PM2.5 (µg/m³)"
+  ) + 
+  theme_minimal()
+comparison_1
+```
+
+```{r}
+pm_10_req <- request("https://air-quality-api.open-meteo.com/v1/air-quality")  %>%
+  req_url_query(
+    latitude  = 34.42,
+    longitude = -119.70,
+    hourly    = "pm10",  # we can ask for multiple variables at once, you can't have spaces!!
+    past_days = 3,  # last 3 days of data
+    forecast_days = 6 # add forecase days
+  )
+
+# Send the request and parse the response
+pm10_resp <- pm_10_req %>% req_perform()
+
+attributes(pm10_resp)
+
+pm10_raw <- pm10_resp %>%  
+    resp_body_json(simplifyVector = TRUE)
+names(pm10_raw)
+names(pm10_raw$hourly)
+#how many values
+length(pm10_raw$hourly$pm10)
+
+pm10_df <- data.frame(
+  #turn time into POSIX data format
+  time = as.POSIXct(unlist(pm10_raw$hourly$time), format = "%Y-%m-%dT%H:%M"),
+  pm10 = unlist(pm10_raw$hourly$pm10)
+)
+
+pm10_df
+
+head(pm10_df)
+
+mean(pm10_df$pm10, na.rm = TRUE)
+mean(aq_df$pm2_5, na.rm = TRUE)
+```
+
+Functionality
+
+```{r}
+get_pm25 <- function(lat, lon, past_days = 7) {
+  
+  # Error checking
+  if (lat < -90 | lat > 90) {
+    return("Latitude must be between -90 and 90.")
+  }
+  if (lon < -180 | lon > 180) {
+    return("Longitude must be between -180 and 180.")
+  }                                                    # ← added this
+  
+  req <- request("https://air-quality-api.open-meteo.com/v1/air-quality") |>
+    req_url_query(
+      latitude  = lat,
+      longitude = lon,
+      hourly    = "pm2_5",
+      past_days = past_days
+    )
+  resp <- req |> req_perform()
+  raw  <- resp |> resp_body_json(simplifyVector = TRUE)
+  data.frame(
+    lat   = lat,
+    lon   = lon,
+    time  = as.POSIXct(unlist(raw$hourly$time), format = "%Y-%m-%dT%H:%M"),
+    pm2_5 = unlist(raw$hourly$pm2_5)
+  )
+}
+get_pm25()
+```
